@@ -15,7 +15,7 @@ iframe#nl-badge-frame{display:none}
 <script>
 const $=id=>document.getElementById(id);const music=$('music');let page=1,transitioning=false,mutedByUser=false,micPaused=false;const labels=['10 December 2026','10.12.2026','Just between us','10 December 2026','Love knows no distance','Straight from my heart','With all my love'];const footers=['Made especially for you ♡','Across the miles, always close to my heart.','Just between us ♡',"Here's to a beautiful new chapter of your life.",'Distance is temporary ♡','Written with love, meant for you.','Made with love, especially for you. · 10.12.2026 ♡'];const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;const wait=ms=>new Promise(r=>setTimeout(r,reduced?0:ms));
 function show(n){if(page===4&&n!==4)stop();page=n;for(let i=1;i<=7;i++)$('p'+i).hidden=i!==n;$('topLabel').textContent=labels[n-1];$('footerText').textContent=footers[n-1];$('dots').replaceChildren(...Array.from({length:7},(_,i)=>{let d=document.createElement('i');d.className='dot'+(i===n-1?' active':'');return d}));$('musicToggle').hidden=n===1;window.scrollTo(0,0);if(n===5)resetFlight();}
-let musicContext,musicBuffer,musicSource,musicStart=0,musicOffset=0;
+let musicContext,musicBuffer,musicSource,musicGain,musicStart=0,musicOffset=0;
 let musicRequested=false,musicRequest=0,nativeMusic=false;
 
 function updateMusic(){
@@ -41,12 +41,16 @@ function pauseMusic(reset=false){
   updateMusic();
 }
 
-async function playMusic(){
+async function playMusic(afterMicrophone=null){
   if(mutedByUser||micPaused||musicRequested)return;
   musicRequested=true;
   const request=++musicRequest;
   updateMusic();
   try{
+    if(afterMicrophone){
+      await afterMicrophone;
+      if(request!==musicRequest)return;
+    }
     if(!nativeMusic){
       try{
         musicContext??=new (window.AudioContext||window.webkitAudioContext)();
@@ -62,8 +66,15 @@ async function playMusic(){
         source.buffer=buffer;
         source.loop=true;
         source.loopEnd=Math.max(buffer.duration-3.4,buffer.duration/2);
-        source.connect(musicContext.destination);
+        if(!musicGain){
+          musicGain=musicContext.createGain();
+          musicGain.connect(musicContext.destination);
+        }
+        source.connect(musicGain);
         musicStart=musicContext.currentTime;
+        musicGain.gain.cancelScheduledValues(musicStart);
+        musicGain.gain.setValueAtTime(afterMicrophone?0:1,musicStart);
+        if(afterMicrophone)musicGain.gain.linearRampToValueAtTime(1,musicStart+.65);
         source.start(0,musicOffset);
         musicSource=source;
       }catch(error){
@@ -98,7 +109,21 @@ const questions=[{text:"What will be our son's name?",options:['Asep','Alexander
 function confetti(){for(let i=0;i<55;i++){let p=document.createElement('span');p.className='piece';p.style.cssText=`left:${Math.random()*100}%;width:7px;height:12px;background:${['#792e41','#dca0ad','#c7a16c','#e6c6b8'][i%4]};--duration:${2+Math.random()*2}s;--drift:${Math.random()*180-90}px;animation-delay:${Math.random()*.4}s`;$('effects').append(p);setTimeout(()=>p.remove(),5000);}}function hearts(n=25){for(let i=0;i<n;i++){let p=document.createElement('span');p.className='littleheart';p.textContent=i%3?'♡':'♥';p.style.cssText=`left:${Math.random()*100}%;font-size:${16+Math.random()*24}px;--duration:${2+Math.random()*2}s;--drift:${Math.random()*150-75}px;animation-delay:${Math.random()*.45}s`;$('effects').append(p);setTimeout(()=>p.remove(),5000);}}
 // Microphone processing is local. Pause music while listening to avoid feedback.
 const blowDurationMs=260;
-let stream,ctx,frame,done=false,token=0;function stop(){token++;cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());stream=null;if(ctx){ctx.close().catch(()=>{});ctx=null;}$('meter').hidden=true;$('cake').classList.remove('blowing');if(micPaused){micPaused=false;if(!mutedByUser)playMusic();}}function celebrate(){if(done)return;done=true;stop();$('cake').classList.add('out');$('cake').setAttribute('aria-label','Birthday cake with extinguished candles');$('before').hidden=true;$('after').hidden=false;confetti();hearts(12);}
+let stream,ctx,frame,done=false,token=0;
+function stop(){
+  token++;
+  cancelAnimationFrame(frame);
+  stream?.getTracks().forEach(track=>track.stop());
+  stream=null;
+  const microphoneClosed=ctx?ctx.close().catch(()=>{}):Promise.resolve();
+  ctx=null;
+  $('meter').hidden=true;
+  $('cake').classList.remove('blowing');
+  if(micPaused){
+    micPaused=false;
+    playMusic(microphoneClosed);
+  }
+}function celebrate(){if(done)return;done=true;stop();$('cake').classList.add('out');$('cake').setAttribute('aria-label','Birthday cake with extinguished candles');$('before').hidden=true;$('after').hidden=false;confetti();hearts(12);}
 $('enable').onclick=async()=>{stop();const current=token;$('enable').disabled=true;$('status').textContent='Allow microphone access to begin';try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone unavailable');if(musicRequested){micPaused=true;pauseMusic();}let s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});if(current!==token||done){s.getTracks().forEach(t=>t.stop());return;}stream=s;ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();if(current!==token||done)return;const analyser=ctx.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.15;ctx.createMediaStreamSource(stream).connect(analyser);const time=new Float32Array(analyser.fftSize),freq=new Float32Array(analyser.frequencyBinCount);let start=performance.now(),floor=0,highFloor=0,held=0,last=start;$('status').textContent='Stay quiet for a moment';$('meter').hidden=false;function tick(now){if(done||current!==token)return;analyser.getFloatTimeDomainData(time);analyser.getFloatFrequencyData(freq);let rms=Math.sqrt(time.reduce((sum,v)=>sum+v*v,0)/time.length),low=0,high=0,lc=0,hc=0;for(let i=1;i<freq.length;i++){let hz=i*ctx.sampleRate/analyser.fftSize;if(hz>=100&&hz<600){low+=Math.pow(10,freq[i]/10);lc++;}if(hz>=600&&hz<5000){high+=Math.pow(10,freq[i]/10);hc++;}}const lowPower=low/Math.max(1,lc),highPower=high/Math.max(1,hc);
 let dt=Math.min(now-last,70);last=now;
 if(now-start<1100){
