@@ -16,7 +16,11 @@ iframe#nl-badge-frame{display:none}
 const $=id=>document.getElementById(id);const music=$('music');let page=1,transitioning=false,mutedByUser=false,micPaused=false;const labels=['10 December 2026','10.12.2026','Just between us','10 December 2026','Love knows no distance','Straight from my heart','With all my love'];const footers=['','Across the miles, always close to my heart.','Just between us ♡',"Here's to a beautiful new chapter of your life.",'Distance is temporary ♡','Written with love, meant for you.','Made with love, especially for you. · 10.12.2026 ♡'];const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;const wait=ms=>new Promise(r=>setTimeout(r,reduced?0:ms));
 function show(n){if(page===4&&n!==4)stop();page=n;for(let i=1;i<=7;i++)$('p'+i).hidden=i!==n;$('topLabel').textContent=labels[n-1];const footerText=$('footerText');footerText.textContent=footers[n-1];footerText.hidden=!footers[n-1];$('dots').replaceChildren(...Array.from({length:7},(_,i)=>{let d=document.createElement('i');d.className='dot'+(i===n-1?' active':'');return d}));$('musicToggle').hidden=n===1;window.scrollTo(0,0);if(n===5)resetFlight();}
 let musicContext,musicBuffer,musicSource,musicGain,musicStart=0,musicOffset=0;
-let musicRequested=false,musicRequest=0,nativeMusic=false,resumeMusicOnReturn=false;
+let musicRequested=false,musicRequest=0,resumeMusicOnReturn=false;
+// Use the system media player on Apple mobile devices for lock-screen and app interruptions.
+let nativeMusic=/iPhone|iPad|iPod/.test(navigator.userAgent)||
+  (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+if(nativeMusic)music.loop=true;
 
 function updateMusic(){
   $('musicText').textContent=musicRequested?'Perfect':'Music off';
@@ -42,7 +46,7 @@ function pauseMusic(reset=false){
   updateMusic();
 }
 
-async function playMusic(afterMicrophone=null){
+async function playMusic(afterMicrophone=null,returning=false){
   if(mutedByUser||micPaused||musicRequested)return;
   if(document.hidden){
     resumeMusicOnReturn=true;
@@ -90,13 +94,21 @@ async function playMusic(afterMicrophone=null){
         await music.play();
       }
     }else{
-      await music.play();
+      try{
+        await music.play();
+      }catch(error){
+        if(!returning||request!==musicRequest)throw error;
+        // Give the system a moment to release the other app's audio session.
+        await wait(350);
+        if(request!==musicRequest||document.hidden)return;
+        await music.play();
+      }
     }
     if(request===musicRequest)$('musicNote').hidden=true;
   }catch(error){
     if(request!==musicRequest)return;
     pauseMusic();
-    $('musicNote').textContent='Music unavailable. You can still enjoy your surprise.';
+    $('musicNote').textContent=returning?'Tap the music button to resume.':'Music unavailable. You can still enjoy your surprise.';
     $('musicNote').hidden=false;
   }
 }
@@ -154,7 +166,7 @@ async function untie(){if(transitioning)return;transitioning=true;$('untie').dis
 
 function resumeVisibleMusic(){
   if(document.hidden||!resumeMusicOnReturn)return;
-  playMusic();
+  playMusic(null,true);
   if(!musicRequested)return;
   const request=musicRequest;
   // A locked phone can leave the audio context interrupted after the page becomes visible.
@@ -187,5 +199,10 @@ window.addEventListener('pagehide',()=>{
 });
 window.addEventListener('pageshow',resumeVisibleMusic);
 window.addEventListener('focus',resumeVisibleMusic);
+music.addEventListener('pause',()=>{
+  // System interruptions can pause the native player before the visibility event.
+  if(!nativeMusic||!musicRequested||!music.paused)return;
+  pauseMusicForBackground();
+});
 resetQuiz();show(1);
 </script></body></html>
