@@ -145,23 +145,47 @@ if(now-start<1100){
 function resetCake(){stop();done=false;$('cake').classList.remove('out');$('cake').setAttribute('aria-label','Pink birthday cake with lit candles shaped as 20');$('before').hidden=false;$('after').hidden=true;$('enable').disabled=false;$('status').textContent='Enable your microphone to blow out the candles.';$('level').style.width='0%';}$('manual').onclick=celebrate;$('replay').onclick=resetCake;$('toFlight').onclick=()=>show(5);
 let flightFrame;const path=$('flightPath');function positionPlane(t){const len=path.getTotalLength(),d=len*t,p=path.getPointAtLength(d),next=path.getPointAtLength(Math.min(len,d+1)),prev=path.getPointAtLength(Math.max(0,d-1)),angle=Math.atan2(next.y-prev.y,next.x-prev.x)*180/Math.PI;$('plane').setAttribute('transform',`translate(${p.x} ${p.y}) rotate(${angle}) scale(.78)`);}function resetFlight(){cancelAnimationFrame(flightFrame);positionPlane(0);$('flightBefore').hidden=false;$('flightAfter').hidden=true;$('fly').disabled=false;$('arriveHeart').classList.remove('visible');$('jakDot').classList.remove('gone');$('plane').style.opacity='1';}$('fly').onclick=()=>{$('fly').disabled=true;const start=performance.now();function step(now){let t=reduced?1:Math.min(1,(now-start)/4200);positionPlane(t);if(t<1){flightFrame=requestAnimationFrame(step);}else{$('plane').style.opacity='0';$('arriveHeart').classList.add('visible');$('jakDot').classList.add('gone');$('flightBefore').hidden=true;$('flightAfter').hidden=false;hearts(18);}}flightFrame=requestAnimationFrame(step);};$('replayFlight').onclick=resetFlight;$('toLetter').onclick=()=>show(6);
 async function untie(){if(transitioning)return;transitioning=true;$('untie').disabled=true;$('letterArtButton').disabled=true;$('letterArt').classList.add('untying');await wait(820);$('letterBefore').hidden=true;$('letterAfter').hidden=false;transitioning=false;}function resetLetter(){$('letterBefore').hidden=false;$('letterAfter').hidden=true;$('letterArt').classList.remove('untying');$('untie').disabled=false;$('letterArtButton').disabled=false;window.scrollTo(0,0);}$('untie').onclick=untie;$('letterArtButton').onclick=untie;$('fold').onclick=resetLetter;$('toEnd').onclick=()=>show(7);$('hug').onclick=()=>{hearts(35);$('hugMessage').hidden=false;$('hug').textContent='Another hug ♡';};$('restart').onclick=()=>{resetQuiz();resetCake();resetLetter();resetFlight();$('envelope').classList.remove('open');$('envelopeButton').disabled=false;$('openEnvelope').disabled=false;$('hugMessage').hidden=true;$('hug').textContent='Sending you a hug ♡';$('effects').replaceChildren();pauseMusic(true);mutedByUser=false;$('musicNote').hidden=true;show(1);};function pauseMusicForBackground(){
-  if(!musicRequested)return;
-  resumeMusicOnReturn=true;
-  pauseMusic();
+  if(musicRequested){
+    resumeMusicOnReturn=true;
+    pauseMusic();
+  }
+  if(musicContext && musicContext.state!=='closed')musicContext.suspend().catch(()=>{});
 }
 
 function resumeVisibleMusic(){
-  if(!document.hidden&&resumeMusicOnReturn)playMusic();
+  if(document.hidden||!resumeMusicOnReturn)return;
+  playMusic();
+  if(!musicRequested)return;
+  const request=musicRequest;
+  // A locked phone can leave the audio context interrupted after the page becomes visible.
+  setTimeout(()=>{
+    if(request!==musicRequest||document.hidden)return;
+    const playing=nativeMusic?!music.paused:musicSource&&musicContext.state==='running';
+    if(playing)return;
+    pauseMusic();
+    if(!nativeMusic){
+      nativeMusic=true;
+      music.loop=true;
+      music.currentTime=musicOffset;
+    }
+    $('musicNote').textContent='Tap the music button to resume.';
+    $('musicNote').hidden=false;
+  },1800);
 }
 
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)pauseMusicForBackground();
-  else resumeVisibleMusic();
+  if(document.hidden){
+    if(page===4&&!done&&$('enable').disabled)resetCake();
+    pauseMusicForBackground();
+  }else{
+    resumeVisibleMusic();
+  }
 });
 window.addEventListener('pagehide',()=>{
   stop();
   pauseMusicForBackground();
 });
 window.addEventListener('pageshow',resumeVisibleMusic);
+window.addEventListener('focus',resumeVisibleMusic);
 resetQuiz();show(1);
 </script></body></html>
